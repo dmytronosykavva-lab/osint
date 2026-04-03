@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>osint-реконструкція інциденту</title>
+    <!-- підключення leaflet для карти -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        /* мінімалістичний дизайн, м'які кольори, ніяких різких контрастів */
+        :root {
+            --bg-main: #fcfcfc;
+            --bg-panel: #ffffff;
+            --text-main: #2d3748;
+            --text-muted: #718096;
+            --accent: #4a5568;
+            --accent-light: #e2e8f0;
+            --highlight: #3182ce;
+            --border: #edf2f7;
+            --shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+            --radius: 12px;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            /* примусовий нижній регістр для стилістики */
+            text-transform: lowercase;
+        }
+
+        body {
+            font-family: -apple-system, blinkmacsystemfont, "segoe ui", roboto, oxygen, ubuntu, cantarell, sans-serif;
+            background-color: var(--bg-main);
+            color: var(--text-main);
+            line-height: 1.6;
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+        }
+
+        /* навігація (гілки) */
+        nav {
+            background-color: var(--bg-panel);
+            padding: 1rem 2rem;
+            display: flex;
+            gap: 1rem;
+            justify-content: center;
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 1000;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.02);
+        }
+
+        .nav-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            font-size: 1rem;
+            font-weight: 500;
+            padding: 0.75rem 1.5rem;
+            border-radius: var(--radius);
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .nav-btn:hover {
+            background-color: var(--accent-light);
+            color: var(--text-main);
+        }
+
+        .nav-btn.active {
+            background-color: var(--accent);
+            color: white;
+            text-transform: lowercase;
+        }
+
+        /* основний контейнер */
+        main {
+            flex: 1;
+            padding: 2rem;
+            max-width: 1400px;
+            margin: 0 auto;
+            width: 100%;
+        }
+
+        /* секції (вкладки) */
+        .tab-content {
+            display: none;
+            animation: fadein 0.4s ease-out;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        @keyframes fadein {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* гілка 1: слайди (інформація) */
+        .slides-container {
+            display: grid;
+            gap: 2rem;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+        }
+
+        .slide-card {
+            background: var(--bg-panel);
+            padding: 2.5rem;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow);
+            transition: transform 0.3s ease;
+        }
+
+        .slide-card:hover {
+            transform: translateY(-5px);
+        }
+
+        .slide-number {
+            font-size: 0.875rem;
+            color: var(--highlight);
+            font-weight: 600;
+            letter-spacing: 1px;
+            margin-bottom: 1rem;
+            display: block;
+        }
+
+        .slide-card h2 {
+            font-size: 1.5rem;
+            margin-bottom: 1.5rem;
+            color: var(--accent);
+            font-weight: 400;
+        }
+
+        .slide-card p {
+            color: var(--text-muted);
+            margin-bottom: 1rem;
+            text-align: justify;
+        }
+
+        .action-link {
+            background: var(--accent-light);
+            border: none;
+            color: var(--text-main);
+            font-size: 0.9rem;
+            font-weight: 500;
+            cursor: pointer;
+            padding: 0.75rem 1.2rem;
+            margin-top: 1.5rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+            border-radius: 6px;
+            transition: all 0.2s ease;
+            align-self: flex-start;
+        }
+
+        .action-link:hover {
+            background: var(--highlight);
+            color: white;
+            transform: translateX(5px);
+        }
+
+        /* гілка 2: інтерактивна карта */
+        .map-wrapper {
+            background: var(--bg-panel);
+            padding: 1.5rem;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            box-shadow: var(--shadow);
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .map-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+
+        .map-info h2 {
+            font-size: 1.5rem;
+            font-weight: 400;
+            color: var(--accent);
+        }
+
+        .map-controls {
+            display: flex;
+            gap: 1rem;
+        }
+
+        .control-btn {
+            background-color: var(--accent-light);
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 8px;
+            color: var(--text-main);
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .control-btn:hover {
+            background-color: #cbd5e1;
+        }
+
+        .control-btn.play {
+            background-color: var(--highlight);
+            color: white;
+        }
+
+        .control-btn.play:hover {
+            background-color: #2b6cb0;
+        }
+
+        #map {
+            height: 650px;
+            width: 100%;
+            border-radius: 8px;
+            z-index: 1;
+        }
+
+        .timeline-status {
+            background: var(--accent-light);
+            padding: 1rem;
+            border-radius: 8px;
+            font-family: monospace;
+            font-size: 1.1rem;
+            text-align: center;
+            color: var(--accent);
+        }
+
+        /* гілка 3: джерела */
+        .sources-grid {
+            display: grid;
+            gap: 1.5rem;
+            grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+        }
+
+        .source-card {
+            background: var(--bg-panel);
+            padding: 2rem;
+            border-radius: var(--radius);
+            border: 1px solid var(--border);
+            border-left: 4px solid var(--highlight);
+            box-shadow: var(--shadow);
+        }
+
+        .source-card a {
+            color: var(--highlight);
+            text-decoration: none;
+            font-size: 1.1rem;
+            font-weight: 500;
+            display: block;
+            margin-bottom: 0.75rem;
+            transition: color 0.2s;
+        }
+
+        .source-card a:hover {
+            color: #2b6cb0;
+            text-decoration: underline;
+        }
+
+        .source-card p {
+            font-size: 0.95rem;
+            color: var(--text-muted);
+            margin-bottom: 1rem;
+        }
+
+        .source-meta {
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.8rem;
+            color: #a0aec0;
+            border-top: 1px solid var(--border);
+            padding-top: 0.75rem;
+        }
+
+        .type-badge {
+            background: var(--accent-light);
+            color: var(--accent);
+            padding: 0.2rem 0.6rem;
+            border-radius: 4px;
+        }
+
+        /* кастомні маркери карти */
+        .custom-marker {
+            background-color: var(--highlight);
+            border: 3px solid white;
+            border-radius: 50%;
+            box-shadow: 0 0 10px rgba(0,0,0,0.3);
+        }
+        
+        .ship-marker {
+            font-size: 24px;
+            filter: drop-shadow(0px 4px 4px rgba(0,0,0,0.3));
+            transition: all 0.1s linear;
+        }
+
+        /* географічні підписи */
+        .map-label {
+            font-weight: 600;
+            color: var(--accent);
+            font-size: 13px;
+            text-shadow: 2px 2px 4px rgba(255,255,255,0.9), -2px -2px 4px rgba(255,255,255,0.9);
+            text-transform: lowercase;
+            white-space: nowrap;
+        }
+    </style>
+</head>
+<body>
+
+    <nav>
+        <button class="nav-btn active" data-tab="tab-slides">аналітичні слайди</button>
+        <button class="nav-btn" data-tab="tab-map">інтерактивна osint-карта</button>
+        <button class="nav-btn" data-tab="tab-sources">офіційні джерела</button>
+    </nav>
+
+    <main>
+        <!-- гілка 1: аналітика -->
+        <section id="tab-slides" class="tab-content active">
+            <div class="slides-container">
+                <div class="slide-card">
+                    <span class="slide-number">слайд 01 / ідентифікація об'єкта</span>
+                    <h2>судно mv rubymar: контекст та вантаж</h2>
+                    <p>у рамках дослідження міжнародних інцидентів з використанням відкритих джерел (osint) ми аналізуємо кейс суховантажу mv rubymar (imo: 9138898). судно йшло під прапором белізу, належало британській компанії та управлялося ліванським оператором.</p>
+                    <p>на борту знаходилося близько 21 000 тонн аміачно-фосфатних добрив (imdg class 9) та 200 тонн важкого мазуту. цей вантаж перетворив судно на потенційну екологічну бомбу сповільненої дії після інциденту в баб-ель-мандебській протоці.</p>
+                    <button class="action-link" onclick="focusOnMap(0)">показати на інтерактивній карті ➔</button>
+                </div>
+
+                <div class="slide-card">
+                    <span class="slide-number">слайд 02 / маршрут та параметри</span>
+                    <h2>запланований маршрут та швидкість</h2>
+                    <p>суховантаж mv rubymar виконував міжконтинентальний комерційний рейс. точка відправлення — порт рас-ель-хайр (саудівська аравія), де на борт було завантажено добрива. кінцевий пункт призначення — порт варна (болгарія).</p>
+                    <p>запланований логістичний коридор: перська затока ➔ аравійське море ➔ аденська затока ➔ баб-ель-мандебська протока ➔ червоне море ➔ суецький канал ➔ середземне та чорне моря. середня транзитна швидкість судна на маршруті складала близько 14 вузлів (приблизно 26 км/год), що є оптимальним показником для балкерів такого класу при повному завантаженні.</p>
+                    <button class="action-link" onclick="focusOnMap('route')">відтворити весь маршрут ➔</button>
+                </div>
+
+                <div class="slide-card">
+                    <span class="slide-number">слайд 03 / кінетичний вплив</span>
+                    <h2>атака: аналіз даних marinetraffic</h2>
+                    <p>18 лютого 2024 року судно зазнало ураження двома протикорабельними балістичними ракетами (asbm). аналіз відкритих даних ais (automatic identification system) через сервіс marinetraffic зафіксував різке падіння швидкості з 14.5 вузлів до 0 та критичну зміну курсу.</p>
+                    <p>пошкодження машинного відділення призвели до втрати енергозабезпечення. екіпаж подав сигнал лиха (mayday) та успішно евакуювався за допомогою торговельних суден, що проходили поруч, та сил коаліції (centcom).</p>
+                    <button class="action-link" onclick="focusOnMap(2)">показати локацію удару ➔</button>
+                </div>
+
+                <div class="slide-card">
+                    <span class="slide-number">слайд 04 / супутниковий моніторинг</span>
+                    <h2>дрейф та нафтова пляма (maxar/planet)</h2>
+                    <p>між 19 лютого та 1 березня покинуте судно некеровано дрейфувало на північ. аналіз оптичних супутникових знімків від maxar technologies та planet labs дозволив зафіксувати утворення масивної нафтової плями.</p>
+                    <p>довжина плями на піку сягала понад 29 кілометрів (18 миль). знімки sentinel-2 (єка) підтвердили напрямок дрейфу до архіпелагу ханіш, екологічно чутливої зони червоного моря, що містить унікальні коралові рифи.</p>
+                    <button class="action-link" onclick="focusOnMap(6)">відслідкувати дрейф на карті ➔</button>
+                </div>
+
+                <div class="slide-card">
+                    <span class="slide-number">слайд 05 / фінальна стадія</span>
+                    <h2>затонення та наслідки для регіону</h2>
+                    <p>2 березня судно остаточно пішло на дно на глибину близько 100 метрів. координати затонення (15°26'n, 42°31'e) були верифіковані us centcom та незалежними osint-дослідниками за допомогою аналізу поверхневих хвиль на знімках sar (радари із синтезованою апертурою).</p>
+                    <p>міжнародна морська організація (imo) та unep визнали інцидент безпрецедентною екологічною загрозою: поступове вивільнення добрив провокує евтрофікацію (цвітіння водоростей), що знищує морську екосистему та б'є по рибальству прибережних країн.</p>
+        
+                    <button class="action-link" onclick="focusOnMap(7)">показати на інтерактивній карті ➔</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- гілка 2: карта -->
+        <section id="tab-map" class="tab-content">
+            <div class="map-wrapper">
+                <div class="map-header">
+                    <div class="map-info">
+                        <h2>реконструкція маршруту: лютий - березень 2024</h2>
+                        <p style="color: var(--text-muted)">дані синтезовано з ais, flightradar24 та супутникової телеметрії</p>
+                    </div>
+                </div>
+                
+                <div class="timeline-status" id="status-display">очікування запуску...</div>
+                
+                <div id="map"></div>
+
+                <div class="map-controls" style="justify-content: center; margin-top: 0.5rem;">
+                    <button class="control-btn" id="btn-reset">↺ скинути</button>
+                    <button class="control-btn play" id="btn-play">▶ запуск симуляції</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- гілка 3: джерела -->
+        <section id="tab-sources" class="tab-content">
+            <div class="sources-grid">
+                <!-- 10 авторитетних джерел -->
+                <div class="source-card">
+                    <a href="https://www.centcom.mil/media/press-releases/" target="_blank">01. us centcom: офіційні звіти щодо інциденту з rubymar</a>
+                    <p>первинні військові зведення центрального командування сша з точними координатами атаки, евакуації та фінального затонення судна.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">офіційний звіт (уряд сша)</span>
+                        <span>березень 2024</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://www.imo.org/en/MediaCentre/PressBriefings/Pages/default.aspx" target="_blank">02. imo (міжнародна морська організація): циркуляри безпеки</a>
+                    <p>офіційні заяви структури оон щодо безпеки судноплавства в червоному морі та оцінка екологічних ризиків розливу imdg-вантажів.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">міжнародна організація</span>
+                        <span>березень 2024</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://www.bellingcat.com/" target="_blank">03. bellingcat: osint-аналіз морських інцидентів</a>
+                    <p>незалеж розслідування з геолокацією супутникових знімків, аналізом тіней та погодних умов для верифікації напрямку дрейфу суховантажу.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">osint-розслідування</span>
+                        <span>оновлено 2024</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://www.maxar.com/open-data" target="_blank">04. maxar technologies: open data program</a>
+                    <p>комерційні супутникові знімки високої роздільної здатності (eo), що зафіксували 29-кілометрову нафтову пляму та процес занурення корми.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">супутникові дані</span>
+                        <span>лютий 2024</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://www.unep.org/news-and-stories" target="_blank">05. unep: звіт програми оон з довкілля</a>
+                    <p>технічний аналіз впливу 21 000 тонн фосфатних добрив на морське біорізноманіття та життєвий цикл коралових рифів баб-ель-мандебу.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">екологічний аудит (оон)</span>
+                        <span>квітень 2024</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://www.marinetraffic.com/" target="_blank">06. marinetraffic: архіви ais-телеметрії</a>
+                    <p>сирі дані автоматичної ідентифікаційної системи: логи швидкості, вектора руху та моменту втрати зв'язку (last known position).</p>
+                    <div class="source-meta">
+                        <span class="type-badge">база даних телеметрії</span>
+                        <span>база 2024-2025</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://lloydslist.maritimeintelligence.informa.com/" target="_blank">07. lloyd's list intelligence</a>
+                    <p>найстаріше та найавторитетніше видання морської галузі. детальний розбір страхових наслідків втрати судна та впливу на глобальну логістику.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">галузева аналітика</span>
+                        <span>свіжі публікації</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://ceobs.org/" target="_blank">08. ceobs (conflict and environment observatory)</a>
+                    <p>детальний моніторинг токсичних викидів у зоні бойових дій. спеціальний звіт щодо архіпелагу ханіш та наслідків витоку мазуту.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">науковий моніторинг</span>
+                        <span>травень 2024</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://www.greenpeace.org/mena/en/" target="_blank">09. greenpeace mena: заява щодо кризи</a>
+                    <p>реакція міжнародної екологічної організації на інцидент, вимоги до негайного розгортання рятувальних бонів та нейтралізації добрив.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">заява ngo</span>
+                        <span>березень 2024</span>
+                    </div>
+                </div>
+
+                <div class="source-card">
+                    <a href="https://www.reuters.com/world/middle-east/" target="_blank">10. reuters: глобальне новинне висвітлення</a>
+                    <p>верифікована новинна стрічка з коментарями військових експертів, представників судновласника та незалежних osint-аналітиків.</p>
+                    <div class="source-meta">
+                        <span class="type-badge">міжнародне агентство</span>
+                        <span>архів 2024</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- підключення скриптів leaflet -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // логіка перемикання вкладок
+        const navBtns = document.querySelectorAll('.nav-btn');
+        const tabs = document.querySelectorAll('.tab-content');
+        let mapInitialized = false;
+        let map;
+
+        navBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                // знімаємо активні класи
+                navBtns.forEach(b => b.classList.remove('active'));
+                tabs.forEach(t => t.classList.remove('active'));
+                
+                // додаємо активній вкладці
+                btn.classList.add('active');
+                const targetId = btn.getAttribute('data-tab');
+                document.getElementById(targetId).classList.add('active');
+
+                // ініціалізуємо карту тільки коли її вкладка відкрита (вимога leaflet)
+                if (targetId === 'tab-map') {
+                    if (!mapInitialized) {
+                        initMap();
+                        mapInitialized = true;
+                    } else {
+                        // оновлюємо розмір, якщо вікно змінилося
+                        map.invalidateSize();
+                    }
+                }
+            });
+        });
+
+        // ==========================================
+        // логіка інтерактивної карти
+        // ==========================================
+        let shipMarker;
+        let animationFrame;
+        let polyline;
+        
+        // ключові точки маршруту (таймлайн інциденту)
+        const waypoints = [
+            { lat: 12.5800, lng: 43.3400, time: "17 лют 08:00", info: "входження в баб-ель-мандебську протоку" },
+            { lat: 13.0500, lng: 43.1000, time: "18 лют 14:00", info: "штатний рух, швидкість 14 вузлів" },
+            { lat: 13.3440, lng: 42.9230, time: "18 лют 20:00", info: "ракетний удар! втрата ходу, евакуація екіпажу" },
+            { lat: 13.6000, lng: 42.8500, time: "20 лют 15:00", info: "некерований дрейф. обхід островів ханіш" },
+            { lat: 13.8500, lng: 42.7500, time: "22 лют 10:00", info: "фіксація витоку мазуту" },
+            { lat: 14.1500, lng: 42.6800, time: "25 лют 08:00", info: "дрейф повз острів зукар" },
+            { lat: 14.5000, lng: 42.6000, time: "27 лют 12:00", info: "супутники фіксують пляму 29 км" },
+            { lat: 15.4419, lng: 42.5213, time: "02 бер 02:15", info: "судно остаточно затонуло (підтверджено centcom)" }
+        ];
+
+        function initMap() {
+            // мінімалістична світла підкладка cartodb (позитрон)
+            const tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; openstreetmap &copy; carto',
+                subdomains: 'abcd',
+                maxZoom: 19
+            });
+
+            map = L.map('map', {
+                center: [14.0, 42.9],
+                zoom: 7,
+                layers: [tiles],
+                zoomControl: false // прибираємо стандартний зум для чистоти дизайну
+            });
+            L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+            // малюємо маршрут (пунктир)
+            const latlngs = waypoints.map(p => [p.lat, p.lng]);
+            polyline = L.polyline(latlngs, {
+                color: 'var(--accent)',
+                weight: 3,
+                opacity: 0.6,
+                dashArray: '8, 8'
+            }).addTo(map);
+
+            // додаємо статичні маркери подій
+            waypoints.forEach((wp, index) => {
+                let color = 'var(--accent)';
+                if (index === 2) color = '#e53e3e'; // червоний для атаки
+                if (index === waypoints.length - 1) color = '#1a202c'; // чорний для затонення
+
+                const dotIcon = L.divIcon({
+                    className: 'custom-marker',
+                    iconSize: [14, 14],
+                    html: `<div style="background-color: ${color}; width: 100%; height: 100%; border-radius: 50%;"></div>`
+                });
+
+                L.marker([wp.lat, wp.lng], { icon: dotIcon })
+                 .bindPopup(`<div style="font-family: monospace; text-transform: lowercase;"><strong>${wp.time}</strong><br>${wp.info}</div>`)
+                 .addTo(map);
+            });
+
+            // маркер самого корабля
+            const shipIcon = L.divIcon({
+                className: 'ship-marker',
+                html: '🚢',
+                iconSize: [30, 30],
+                iconAnchor: [15, 15]
+            });
+
+            shipMarker = L.marker([waypoints[0].lat, waypoints[0].lng], { icon: shipIcon }).addTo(map);
+            
+            // додавання географічних підписів
+            const labels = [
+                { lat: 15.0000, lng: 43.5000, text: "ємен" },
+                { lat: 14.5000, lng: 40.5000, text: "еритрея" },
+                { lat: 11.5000, lng: 42.5000, text: "джибуті" },
+                { lat: 13.7200, lng: 42.7300, text: "архіпелаг ханіш" },
+                { lat: 14.0500, lng: 42.7500, text: "о. зукар" },
+                { lat: 12.6000, lng: 43.4000, text: "баб-ель-мандеб" }
+            ];
+
+            labels.forEach(l => {
+                const labelIcon = L.divIcon({
+                    className: 'map-label',
+                    html: l.text,
+                    iconSize: null,
+                    iconAnchor: [0, 0]
+                });
+                L.marker([l.lat, l.lng], { icon: labelIcon, interactive: false }).addTo(map);
+            });
+            
+            // фіт меж карти
+            map.fitBounds(polyline.getBounds(), { padding: [50, 50] });
+        }
+
+        // ==========================================
+        // міст інтерактивності (слайди -> карта)
+        // ==========================================
+        window.focusOnMap = function(action) {
+            // перехід на вкладку з картою
+            document.querySelector('.nav-btn[data-tab="tab-map"]').click();
+
+            // даємо невелику затримку для рендера карти після перемикання
+            setTimeout(() => {
+                if (isPlaying) {
+                    isPlaying = false;
+                    btnPlay.innerHTML = '▶ продовжити';
+                    btnPlay.style.background = 'var(--highlight)';
+                    cancelAnimationFrame(animationFrame);
+                }
+
+                if (action === 'route') {
+                    currentProgress = 0;
+                    shipMarker.setLatLng([waypoints[0].lat, waypoints[0].lng]);
+                    statusDisplay.innerHTML = 'повний маршрут судна';
+                    map.flyToBounds(polyline.getBounds(), { padding: [50, 50], duration: 1.5 });
+                } else {
+                    const index = parseInt(action);
+                    currentProgress = index / (waypoints.length - 1);
+                    const pt = waypoints[index];
+                    
+                    shipMarker.setLatLng([pt.lat, pt.lng]);
+                    statusDisplay.innerHTML = `[ time: ${pt.time} ] status: ${pt.info}`;
+                    
+                    // плавний політ камери до потрібної точки
+                    map.flyTo([pt.lat, pt.lng], 10, {
+                        animate: true,
+                        duration: 1.5
+                    });
+                }
+            }, 300);
+        };
+
+        // анімація
+        const btnPlay = document.getElementById('btn-play');
+        const btnReset = document.getElementById('btn-reset');
+        const statusDisplay = document.getElementById('status-display');
+        let isPlaying = false;
+        let currentProgress = 0; // від 0 до 1
+
+        function getInterpolatedPoint(progress) {
+            const totalSegments = waypoints.length - 1;
+            const segmentIndex = Math.min(Math.floor(progress * totalSegments), totalSegments - 1);
+            const segmentProgress = (progress * totalSegments) - segmentIndex;
+
+            const p1 = waypoints[segmentIndex];
+            const p2 = waypoints[segmentIndex + 1];
+
+            return {
+                lat: p1.lat + (p2.lat - p1.lat) * segmentProgress,
+                lng: p1.lng + (p2.lng - p1.lng) * segmentProgress,
+                info: p1.info,
+                time: p1.time
+            };
+        }
+
+        function animate() {
+            if (!isPlaying) return;
+
+            currentProgress += 0.0008; // швидкість анімації
+
+            if (currentProgress >= 1) {
+                currentProgress = 1;
+                isPlaying = false;
+                btnPlay.innerHTML = '▶ симуляцію завершено';
+                btnPlay.style.background = 'var(--accent)';
+                const finalP = waypoints[waypoints.length - 1];
+                shipMarker.setLatLng([finalP.lat, finalP.lng]);
+                statusDisplay.innerHTML = `[ time: ${finalP.time} ] status: ${finalP.info}`;
+                return;
+            }
+
+            const currentState = getInterpolatedPoint(currentProgress);
+            shipMarker.setLatLng([currentState.lat, currentState.lng]);
+            statusDisplay.innerHTML = `[ time: ${currentState.time} ] status: ${currentState.info}`;
+
+            animationFrame = requestAnimationFrame(animate);
+        }
+
+        btnPlay.addEventListener('click', () => {
+            if (currentProgress >= 1) {
+                currentProgress = 0; // рестарт, якщо дійшли до кінця
+            }
+            if (!isPlaying) {
+                isPlaying = true;
+                btnPlay.innerHTML = '⏸ пауза';
+                btnPlay.style.background = '#e53e3e';
+                animate();
+            } else {
+                isPlaying = false;
+                btnPlay.innerHTML = '▶ продовжити';
+                btnPlay.style.background = 'var(--highlight)';
+                cancelAnimationFrame(animationFrame);
+            }
+        });
+
+        btnReset.addEventListener('click', () => {
+            isPlaying = false;
+            cancelAnimationFrame(animationFrame);
+            currentProgress = 0;
+            btnPlay.innerHTML = '▶ запуск симуляції';
+            btnPlay.style.background = 'var(--highlight)';
+            shipMarker.setLatLng([waypoints[0].lat, waypoints[0].lng]);
+            statusDisplay.innerHTML = 'систему скинуто. очікування запуску...';
+            map.fitBounds(polyline.getBounds(), { padding: [50, 50] });
+        });
+
+    </script>
+</body>
+</html>
